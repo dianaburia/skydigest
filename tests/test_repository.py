@@ -4,7 +4,7 @@ These tests hit the real local Postgres and clean up after themselves.
 They require ``docker compose up -d`` to be running.
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -20,6 +20,7 @@ from observatory.repository import (
     insert_asked_question,
     insert_issue,
     list_issues,
+    list_recent_articles,
 )
 
 TEST_SOURCE = "__test__"
@@ -96,6 +97,31 @@ def test_insert_articles_partial_conflict_counts_only_new():
 
 def test_insert_articles_empty_returns_zero():
     assert insert_articles([]) == 0
+
+
+def test_list_recent_articles_until_bounds_window_both_sides():
+    """With ``until`` set, the 7-day window ends there: older and newer
+    articles both stay out (used to regenerate a past issue)."""
+
+    def ts(month: int, day: int) -> datetime:
+        return datetime(1999 if month == 1 else 1998, month, day, 12, 0, tzinfo=timezone.utc)
+
+    for month, day, slug in [(12, 31, "too-old"), (1, 5, "inside"), (1, 10, "after-until")]:
+        insert_article(
+            Article(
+                source=TEST_SOURCE,
+                url=f"https://example.com/test/until/{slug}",
+                title=slug,
+                published_at=ts(month, day),
+            )
+        )
+
+    found = [
+        a.title
+        for a in list_recent_articles(days=7, until=ts(1, 8))
+        if a.source == TEST_SOURCE
+    ]
+    assert found == ["inside"]
 
 
 def test_list_issues_newest_first_without_html():

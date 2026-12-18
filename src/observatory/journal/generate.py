@@ -12,7 +12,7 @@ import re
 import sys
 from dataclasses import asdict, dataclass
 from dataclasses import field as dataclasses_field
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import anthropic
@@ -210,11 +210,15 @@ def _extract_json(text: str) -> dict:
     return json.loads(cleaned)
 
 
-def generate_issue(days: int = 7) -> dict | None:
-    """Generate this week's issue. Returns dict with 'issue' and 'sources', or None."""
-    articles = list_recent_articles(days)
-    papers = list_recent_papers(days)
-    sw = get_space_weather_summary(days)
+def generate_issue(days: int = 7, until: datetime | None = None) -> dict | None:
+    """Generate this week's issue. Returns dict with 'issue' and 'sources', or None.
+
+    ``until`` ends the window in the past instead of now — for regenerating
+    an old issue after the data under it was fixed (e.g. a backfill).
+    """
+    articles = list_recent_articles(days, until)
+    papers = list_recent_papers(days, until)
+    sw = get_space_weather_summary(days, until)
 
     if len(articles) > MAX_ARTICLES:
         logger.warning("Capping articles %d -> %d", len(articles), MAX_ARTICLES)
@@ -277,8 +281,9 @@ def _cited_sources(
     return [sources[n] for n in sorted(cited) if n in sources]
 
 
-def render_html(result: dict) -> str:
-    """Render the issue to an HTML string (no file I/O)."""
+def render_html(result: dict, issue_day: date | None = None) -> str:
+    """Render the issue to an HTML string (no file I/O). ``issue_day``: the
+    date printed on the issue; None means today."""
     env = Environment(loader=FileSystemLoader("templates"), autoescape=True)
     template = env.get_template("journal.html")
     issue = result["issue"]
@@ -286,22 +291,24 @@ def render_html(result: dict) -> str:
     html = template.render(
         issue=issue,
         sources=sources,
-        issue_date=date.today().strftime("%B %d, %Y"),
+        issue_date=(issue_day or date.today()).strftime("%B %d, %Y"),
         cited=_cited_sources(issue, sources),
     )
     return html
 
 
-def save_html(result: dict) -> str:
+def save_html(result: dict, issue_day: date | None = None) -> str:
     """Render the issue, store it in the DB, and write the local HTML file.
 
     The DB row is what the web service serves (separate containers share no
     filesystem in the cloud); the output/ file remains as a local artifact.
-    Returns the file path."""
-    html = render_html(result)
+    ``issue_day`` dates the issue (None = today); an existing issue on that
+    date is overwritten. Returns the file path."""
+    issue_day = issue_day or date.today()
+    html = render_html(result, issue_day)
     insert_issue(
         Issue(
-            issue_date=date.today(),
+            issue_date=issue_day,
             title=result["issue"]["title"],
             html=html,
             # .get: tolerate a model response (or old cache) without questions
@@ -309,7 +316,7 @@ def save_html(result: dict) -> str:
         )
     )
     Path("output").mkdir(exist_ok=True)
-    path = Path("output") / f"issue-{date.today().isoformat()}.html"
+    path = Path("output") / f"issue-{issue_day.isoformat()}.html"
     path.write_text(html, encoding="utf-8")
     return str(path)
 
@@ -336,16 +343,34 @@ def _load_cache() -> dict | None:
     return {"issue": payload["issue"], "sources": sources}
 
 
+def _parse_as_of(argv: list[str]) -> date | None:
+    """Extract the day from ``--as-of YYYY-MM-DD``, or None when absent."""
+    if "--as-of" not in argv:
+        return None
+    try:
+        return date.fromisoformat(argv[argv.index("--as-of") + 1])
+    except (IndexError, ValueError):
+        raise SystemExit("Usage: --as-of YYYY-MM-DD")
+
+
 def main() -> int:
     setup_logging()
     reuse = "--reuse" in sys.argv
+    as_of = _parse_as_of(sys.argv)
+    # Regenerate a past issue as if run at the end of that day (UTC): the
+    # 7-day window ends there instead of now.
+    until = (
+        datetime(as_of.year, as_of.month, as_of.day, 23, 59, 59, tzinfo=timezone.utc)
+        if as_of
+        else None
+    )
     if reuse:
         result = _load_cache()
         if result is None:
             print("No cached issue found. Run once without --reuse first.", file=sys.stderr)
             return 1
     else:
-        result = generate_issue()
+        result = generate_issue(until=until)
     if result is None:
         print("Failed to generate the issue (see errors above).", file=sys.stderr)
         return 1
@@ -386,7 +411,7 @@ def main() -> int:
     for s in _cited_sources(issue, sources):
         print(f"[{s.number}] {s.title}\n     {s.url}")
 
-    path = save_html(result)
+    path = save_html(result, as_of)
     print()
     print(f"HTML saved to: {path}")
     return 0

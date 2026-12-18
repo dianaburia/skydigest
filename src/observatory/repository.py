@@ -104,24 +104,31 @@ def insert_paper(paper: Paper) -> bool:
     return insert_papers([paper]) == 1
 
 
-def list_recent_articles(days: int = 7) -> list[Article]:
-    """Return articles published (or, lacking a date, ingested) in the last N days."""
+def list_recent_articles(days: int = 7, until: datetime | None = None) -> list[Article]:
+    """Return articles published (or, lacking a date, ingested) in the last N days.
+
+    ``until`` moves the window's end back in time (for regenerating a past
+    issue); None means now, with no upper bound — today's behavior.
+    """
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f"""
                 SELECT {_ARTICLE_COLUMNS}
                 FROM articles
-                WHERE COALESCE(published_at, created_at) >= NOW() - make_interval(days => %(days)s)
+                WHERE COALESCE(published_at, created_at)
+                      >= COALESCE(%(until)s, NOW()) - make_interval(days => %(days)s)
+                  AND (%(until)s::timestamptz IS NULL
+                       OR COALESCE(published_at, created_at) <= %(until)s)
                 ORDER BY COALESCE(published_at, created_at) DESC
                 """,
-                {"days": days},
+                {"days": days, "until": until},
             )
             return [Article(*row) for row in cur.fetchall()]
 
 
-def list_recent_papers(days: int = 7) -> list[Paper]:
-    """Return papers published in the last N days."""
+def list_recent_papers(days: int = 7, until: datetime | None = None) -> list[Paper]:
+    """Return papers published in the last N days (ending at ``until``, or now)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -129,10 +136,11 @@ def list_recent_papers(days: int = 7) -> list[Paper]:
                 SELECT arxiv_id, title, abstract, authors, categories, url,
                        published_at, pdf_url, updated_at
                 FROM papers
-                WHERE published_at >= NOW() - make_interval(days => %(days)s)
+                WHERE published_at >= COALESCE(%(until)s, NOW()) - make_interval(days => %(days)s)
+                  AND (%(until)s::timestamptz IS NULL OR published_at <= %(until)s)
                 ORDER BY published_at DESC
                 """,
-                {"days": days},
+                {"days": days, "until": until},
             )
             return [Paper(*row) for row in cur.fetchall()]
 
@@ -163,29 +171,34 @@ class SpaceWeatherSummary:
     min_bz: float | None
 
 
-def get_space_weather_summary(days: int = 7) -> SpaceWeatherSummary:
-    """Aggregate the last N days of space-weather data for the journal."""
+def get_space_weather_summary(
+    days: int = 7, until: datetime | None = None
+) -> SpaceWeatherSummary:
+    """Aggregate the last N days of space-weather data for the journal.
+
+    ``until`` moves the window's end back in time (for regenerating a past
+    issue); None means now.
+    """
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
+                WITH window_data AS (
+                    SELECT metric, value, ts FROM space_weather
+                    WHERE ts >= COALESCE(%(until)s, NOW()) - make_interval(days => %(days)s)
+                      AND (%(until)s::timestamptz IS NULL OR ts <= %(until)s)
+                )
                 SELECT
-                    (SELECT max(value) FROM space_weather
-                     WHERE metric = 'kp' AND ts >= NOW() - make_interval(days => %(days)s)),
-                    (SELECT ts FROM space_weather
-                     WHERE metric = 'kp' AND ts >= NOW() - make_interval(days => %(days)s)
+                    (SELECT max(value) FROM window_data WHERE metric = 'kp'),
+                    (SELECT ts FROM window_data WHERE metric = 'kp'
                      ORDER BY value DESC, ts DESC LIMIT 1),
-                    (SELECT count(*) FROM space_weather
-                     WHERE metric = 'kp' AND value >= 5
-                       AND ts >= NOW() - make_interval(days => %(days)s)),
-                    (SELECT avg(value) FROM space_weather
-                     WHERE metric = 'sw_speed' AND ts >= NOW() - make_interval(days => %(days)s)),
-                    (SELECT max(value) FROM space_weather
-                     WHERE metric = 'sw_speed' AND ts >= NOW() - make_interval(days => %(days)s)),
-                    (SELECT min(value) FROM space_weather
-                     WHERE metric = 'bz' AND ts >= NOW() - make_interval(days => %(days)s))
+                    (SELECT count(*) FROM window_data
+                     WHERE metric = 'kp' AND value >= 5),
+                    (SELECT avg(value) FROM window_data WHERE metric = 'sw_speed'),
+                    (SELECT max(value) FROM window_data WHERE metric = 'sw_speed'),
+                    (SELECT min(value) FROM window_data WHERE metric = 'bz')
                 """,
-                {"days": days},
+                {"days": days, "until": until},
             )
             row = cur.fetchone()
             return SpaceWeatherSummary(
