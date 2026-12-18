@@ -1,5 +1,5 @@
 {
-  "_comment": "Labeled evaluation set for the RAG pipeline. Canonical source for questions and expectations; human notes and check history live in the private EVAL.md. 'require': 'any' = hit if at least one expected doc is in top-8; 'all' = every listed doc must be found. Articles are identified by url, papers by arxiv_id (version suffix ignored). Questions 8-17 are REAL user questions (owner, from the asked_questions log); highlight-to-ask questions keep the exact combined string the chat sends. Time-sensitive questions (marked in _note) need periodic relabeling: their gold answer changes as the corpus grows.",
+  "_comment": "Labeled evaluation set for the RAG pipeline. Canonical source for questions and expectations; human notes and check history live in the private EVAL.md. 'require': 'any' = hit if at least one expected doc is in top-8; 'all' = every listed doc must be found. Articles are identified by url, papers by arxiv_id (version suffix ignored). Questions 8-18 are REAL user questions (owner; 8-17 from the asked_questions log, 18 from a chat with Claude); highlight-to-ask questions keep the exact combined string the chat sends. Time-sensitive questions (marked in _note) need periodic relabeling: their gold answer changes as the corpus grows.",
   "retrieval": [
     {
       "id": 1,
@@ -177,6 +177,20 @@
         {"doc_type": "article", "url": "https://www.esa.int/Science_Exploration/Space_Science/BepiColombo/BepiColombo_begins_Mercury_arrival_with_MTM_separation_success"}
       ],
       "_note": "Live 2026-11-23. Broad entity question; the live answer cited 5 ESA sources. First two gold URLs confirmed verbatim from the 2026-09-05 issue footer; the MTM-separation URL is the feed's likely variant (ESA republishes under several sections) — verify against prod articles.url if it ever skips."
+    },
+    {
+      "id": 18,
+      "question": "what did the roman space telescope discover?",
+      "require": "any",
+      "expected": [
+        {"doc_type": "article", "url": "https://www.nasa.gov/news-release/nasa-releases-first-images-from-nancy-grace-roman-space-telescope/"},
+        {"doc_type": "article", "url": "https://www.universetoday.com/articles/nancy-grace-romans-first-images-surprises-and-discoveries-everywhere"},
+        {"doc_type": "article", "url": "https://phys.org/news/2026-12-nancy-grace-roman-images-discoveries.html"},
+        {"doc_type": "article", "url": "https://phys.org/news/2026-12-roman-space-telescope-captures-million.html"},
+        {"doc_type": "article", "url": "https://apod.nasa.gov/apod/ap261211.html"},
+        {"doc_type": "article", "url": "https://apod.nasa.gov/apod/ap261210.html"}
+      ],
+      "_note": "Added 2026-12-18. Roman's first-images release (2026-12-07..12) was the biggest astronomy story of December: Fornax A merger (APOD 12-11 'Galaxies in the Furnace'), 300M stars toward the galactic center (APOD 12-10), Carina, coronagraph. All six gold URLs copied byte-exact from prod articles.url. Prod holds ~27 Roman articles for December, so this also exercises clustering-era dedup in retrieval."
     }
   ],
   "abstention": [
